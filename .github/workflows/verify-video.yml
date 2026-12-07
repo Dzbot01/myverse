@@ -24,6 +24,8 @@ jobs:
           node-version: 22
       - run: npm ci && npm run build
       - run: npm i -D playwright@1.49.1 && npx playwright install --with-deps chromium
+      - name: Siapkan Google Chrome (butuh codec H.264)
+        run: npx playwright install chrome || echo "memakai Chrome bawaan runner"
       - name: Serve build
         run: |
           npx vite preview --host 127.0.0.1 --port 4173 &
@@ -32,6 +34,9 @@ jobs:
             sleep 1
           done
       - name: Verify video (sumber, playback, latar belakang, tanpa overlay)
+        env:
+          # Chromium bawaan Playwright tidak punya codec H.264
+          VERIFY_BROWSER_CHANNEL: chrome
         run: node .github/workflows/verify-video.mjs
       - uses: actions/upload-artifact@v4
         if: always()
