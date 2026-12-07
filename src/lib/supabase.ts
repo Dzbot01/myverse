@@ -3,8 +3,24 @@ import { useSyncExternalStore } from "react";
 
 export const SUPABASE_URL = "https://zcxtbtleeeaeqeryiwea.supabase.co";
 export const SUPABASE_ANON_KEY = "sb_publishable_5rQxfGd82O_EooSxxBkcRw_S5ATDox0";
-export const FALLBACK_VIDEO_URL =
-  "https://zcxtbtleeeaeqeryiwea.supabase.co/storage/v1/object/public/video/snapgram.io_n0zef2jmjd8k.mp4";
+
+/**
+ * Video utama MyVerse — diambil dari repo GitHub, bukan Supabase Storage.
+ *
+ * Sumber: file WhatsApp terbaru yang diunggah ke repo ini
+ * ("WhatsApp Video 2026-12-07 at 14.25.08.mp4"), lalu diperkecil dengan ffmpeg:
+ *   854x480 · H.264 (Main@3.1, 2-pass 80 kbps) · AAC-LC 32 kbps · faststart
+ *   834 KB → 439 KB (-46%), supaya render tidak menggantung saat dimuat.
+ *
+ * Hasil kompresi disimpan di `assets/video/myverse-intro.mp4` dan otomatis
+ * ikut ter-copy ke `dist/assets/video/` saat build (lihat vite.config.ts).
+ */
+export const GITHUB_VIDEO_URL = "assets/video/myverse-intro.mp4";
+export const GITHUB_VIDEO_TITLE = "WhatsApp Video 2026-12-07 at 14.25.08";
+
+/** Cadangan bila file di folder assets tidak tersedia di host produksi. */
+export const GITHUB_VIDEO_RAW_URL =
+  "https://raw.githubusercontent.com/Dzbot01/myverse/main/assets/video/myverse-intro.mp4";
 
 /* ---------- Simple request/error tracker ---------- */
 type Stats = { requests: number; errors: number };
@@ -56,6 +72,18 @@ export type VideoRow = {
   created_at?: string | null;
   video_url: string;
   [key: string]: unknown;
+};
+
+/**
+ * Baris video yang selalu tersedia: file video dari GitHub.
+ * Dipakai sebagai video utama (halaman ringkasan) dan sebagai item pertama
+ * di library, apa pun hasil query tabel `Video` di Supabase.
+ */
+export const GITHUB_VIDEO: VideoRow = {
+  id: "github-whatsapp",
+  title: GITHUB_VIDEO_TITLE,
+  created_at: "2026-12-07T07:32:44.000Z",
+  video_url: GITHUB_VIDEO_URL,
 };
 
 export async function fetchVideos(): Promise<VideoRow[]> {
