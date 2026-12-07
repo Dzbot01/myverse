@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import TechText from "./components/TechText";
 import DriftWall, { type DriftWallItem } from "./components/DriftWall";
 import {
-  FALLBACK_VIDEO_URL,
+  GITHUB_VIDEO,
+  GITHUB_VIDEO_RAW_URL,
+  GITHUB_VIDEO_URL,
   fetchVideos,
   trackError,
   useStats,
@@ -380,18 +382,29 @@ function SiteHeader({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void })
 }
 
 /* ---------------- Video Player ---------------- */
+/**
+ * Player video utama.
+ *
+ * Elemen <video> sengaja TIDAK di-unmount saat pindah halaman: komponen ini
+ * selalu hidup di dalam tree App, jadi playback (musik) tetap berjalan di
+ * latar belakang ketika user berpindah tab. Pada tab selain "ringkasan"
+ * elemennya disembunyikan lewat class (opacity-0 + pointer-events-none +
+ * posisi fixed), sehingga tidak pernah muncul sebagai overlay mengambang
+ * di halaman lain.
+ */
 function VideoPlayer({
   src,
-  loading,
   audioUnlocked,
   videoRef,
 }: {
   src: string;
-  loading: boolean;
   audioUnlocked: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const unlockedRef = useRef(audioUnlocked);
+  /* Kalau file lokal gagal dimuat, coba ambil langsung dari raw.githubusercontent. */
+  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
+  const resolvedSrc = fallbackSrc ?? src;
 
   /* Terapkan status audio tanpa memuat ulang video dari awal. */
   useEffect(() => {
@@ -411,7 +424,7 @@ function VideoPlayer({
   /* Video selalu mulai otomatis dalam keadaan muted sampai klik pertama membuka audio. */
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !src) return;
+    if (!video || !resolvedSrc) return;
 
     video.muted = !unlockedRef.current;
     video.loop = true;
@@ -419,26 +432,31 @@ function VideoPlayer({
     video.play().catch(() => {
       /* Autoplay with sound is blocked until the first user interaction. */
     });
-  }, [src, videoRef]);
+  }, [resolvedSrc, videoRef]);
+
+  const handleError = () => {
+    trackError();
+    /* Sumber utama (repo) gagal → coba versi raw di GitHub. */
+    if (resolvedSrc !== GITHUB_VIDEO_RAW_URL && src === GITHUB_VIDEO_URL) {
+      setFallbackSrc(GITHUB_VIDEO_RAW_URL);
+    }
+  };
 
   return (
     <section aria-label="Video player" className="w-full">
-      {src && !loading ? (
+      <div className="relative aspect-video w-full overflow-hidden bg-black">
         <video
           ref={videoRef}
-          key={src}
-          src={src}
-          className="block aspect-video w-full bg-black object-contain"
+          src={resolvedSrc || undefined}
+          className="block h-full w-full bg-black object-contain"
           autoPlay
           loop
           muted={!audioUnlocked}
           playsInline
           preload="auto"
-          onError={() => trackError()}
+          onError={handleError}
         />
-      ) : (
-        <div className="aspect-video w-full bg-black" aria-hidden="true" />
-      )}
+      </div>
     </section>
   );
 }
@@ -523,7 +541,7 @@ function Library({
 
       {usingFallback && (
         <p className="mb-4 rounded-2xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/80">
-          Tabel “Video” belum berisi data — menampilkan video default dari storage.
+          Tabel “Video” belum berisi data — menampilkan video bawaan dari repo GitHub.
         </p>
       )}
 
@@ -1718,11 +1736,10 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("ringkasan");
   const [filter, setFilter] = useState<Filter>("semua");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [videos, setVideos] = useState<VideoRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [videos, setVideos] = useState<VideoRow[]>([GITHUB_VIDEO]);
   const [reloading, setReloading] = useState(false);
   const [usingFallback, setUsingFallback] = useState(false);
-  const [current, setCurrent] = useState<VideoRow | null>(null);
+  const [current, setCurrent] = useState<VideoRow | null>(GITHUB_VIDEO);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioUnlockedRef = useRef(false);
@@ -1763,22 +1780,28 @@ export default function App() {
   const loadVideos = useCallback(async (manual = false) => {
     const id = ++requestRef.current;
     if (manual) setReloading(true);
-    else setLoading(true);
     try {
       const rows = await fetchVideos();
       if (id !== requestRef.current) return;
-      setVideos(rows);
+      /* Video dari GitHub selalu jadi item pertama & video utama. */
+      const list = [GITHUB_VIDEO, ...rows];
+      setVideos(list);
       setUsingFallback(false);
-      setCurrent((prev) => rows.find((r) => r.video_url === prev?.video_url) ?? rows[0]);
+      setCurrent((prev) => {
+        if (prev && prev.video_url !== GITHUB_VIDEO_URL) {
+          const still = list.find((r) => r.video_url === prev.video_url);
+          if (still) return still;
+        }
+        return GITHUB_VIDEO;
+      });
     } catch {
       if (id !== requestRef.current) return;
-      const fb: VideoRow = { id: "default", title: "snapgram", video_url: FALLBACK_VIDEO_URL };
-      setVideos([fb]);
-      setCurrent(fb);
+      /* Tabel `Video` tidak terbaca → tetap pakai video dari GitHub. */
+      setVideos([GITHUB_VIDEO]);
+      setCurrent(GITHUB_VIDEO);
       setUsingFallback(true);
     } finally {
       if (id === requestRef.current) {
-        setLoading(false);
         setReloading(false);
       }
     }
@@ -1829,19 +1852,36 @@ export default function App() {
         )}
       >
 
-        {tab === "ringkasan" && (
-          <>
-            <div className="h-px w-full bg-white/10" aria-hidden="true" />
+        {/*
+          Video utama (dari GitHub) SELALU ter-mount di sini, di luar blok
+          kondisional tab. Jadi saat user pindah halaman, playback tidak
+          terputus — musik tetap jalan di latar belakang. Di tab selain
+          "ringkasan" elemen ini dibuat transparan + non-interaktif dan
+          dilepas dari flow layout, jadi tidak muncul sebagai video
+          mengambang di halaman lain.
+        */}
+        <div
+          data-video-layer="main"
+          className={cn(
+            "transition-opacity duration-300",
+            tab === "ringkasan"
+              ? "relative z-0 w-full opacity-100"
+              : "pointer-events-none fixed inset-0 -z-10 opacity-0"
+          )}
+          aria-hidden={tab !== "ringkasan"}
+        >
+          <div className="h-px w-full bg-white/10" aria-hidden="true" />
+          <div className="mt-6">
             <VideoPlayer
               src={current?.video_url ?? ""}
-              loading={loading || !current}
               audioUnlocked={audioUnlocked}
               videoRef={videoRef}
             />
-            <div className="h-px w-full bg-white/10" aria-hidden="true" />
-            <StatsGrid />
-          </>
-        )}
+          </div>
+          <div className="mt-6 h-px w-full bg-white/10" aria-hidden="true" />
+        </div>
+
+        {tab === "ringkasan" && <StatsGrid />}
 
         {tab === "library" && (
           <Library
