@@ -1,0 +1,38 @@
+name: prod-check-video
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/02c65f50-myverse
+      - main
+    paths:
+      - ".github/workflows/prod-check-video.yml"
+      - ".github/workflows/prod-check-video.mjs"
+      - "src/App.tsx"
+      - "src/lib/supabase.ts"
+      - "assets/video/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i -D playwright@1.49.1 && npx playwright install --with-deps chromium
+      - name: Siapkan Google Chrome (butuh codec H.264)
+        run: npx playwright install chrome || echo "memakai Chrome bawaan runner"
+      - name: Cek video di situs live
+        env:
+          BASE_URL: https://myversedev.vercel.app
+          VERIFY_BROWSER_CHANNEL: chrome
+        run: node .github/workflows/prod-check-video.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prod-check-video
+          path: .recon/prod-video
